@@ -118,29 +118,85 @@ async function startMigration() {
   }
 }
 
+function isSafeHttpUrl(url) {
+  if (typeof url !== 'string' || !url.trim()) {
+    return false;
+  }
+  try {
+    const parsed = new URL(url);
+    return parsed.protocol === 'http:' || parsed.protocol === 'https:';
+  } catch {
+    return false;
+  }
+}
+
+function createResetButton() {
+  const button = document.createElement('button');
+  button.style.marginTop = '4dvh';
+  button.style.marginBottom = '1dvh';
+  button.textContent = 'Migrate Another Playlist';
+  button.addEventListener('click', () => {
+    if (typeof window !== 'undefined' && window.location && typeof window.location.reload === 'function') {
+      window.location.reload();
+    } else if (typeof location !== 'undefined' && typeof location.reload === 'function') {
+      location.reload();
+    }
+  });
+  return button;
+}
+
 function showLoadingScreen(message) {
-  document.getElementById('app').innerHTML = `
-    <div class="loading">${message}</div>
-  `;
+  const app = document.getElementById('app');
+  const container = document.createElement('div');
+  container.className = 'loading';
+  container.textContent = message;
+  app.replaceChildren(container);
 }
 
 function showSuccessScreen(playlistUrl) {
-  document.getElementById('app').innerHTML = `
-    <div class="success">
-      <h2>✅ Migration Complete!</h2>
-      <p>Your new playlist is available at:</p>
-      <a href="${playlistUrl}" target="_blank">${playlistUrl}</a>
-      <button style="margin-top: 4dvh; margin-bottom: 1dvh;" onclick="location.reload()">Migrate Another Playlist</button>
-    </div>
-  `;
+  const app = document.getElementById('app');
+  const container = document.createElement('div');
+  container.className = 'success';
+
+  const heading = document.createElement('h2');
+  heading.textContent = '✅ Migration Complete!';
+
+  const description = document.createElement('p');
+  description.textContent = 'Your new playlist is available at:';
+
+  container.appendChild(heading);
+  container.appendChild(description);
+
+  if (isSafeHttpUrl(playlistUrl)) {
+    const link = document.createElement('a');
+    link.href = playlistUrl;
+    link.target = '_blank';
+    link.rel = 'noopener noreferrer';
+    link.textContent = playlistUrl;
+    container.appendChild(link);
+  } else {
+    const fallback = document.createElement('p');
+    fallback.textContent = 'Invalid playlist URL returned.';
+    container.appendChild(fallback);
+  }
+
+  container.appendChild(createResetButton());
+  app.replaceChildren(container);
 }
 
 function showErrorScreen(error) {
-  document.getElementById('app').innerHTML = `
-    <div class="error">
-      <h2>❌ Couldn't complete migration</h2>
-      <p>${error || "An unknown error occurred."}</p>
-      <button style="margin-top: 4dvh; margin-bottom: 1dvh;" onclick="location.reload()">Migrate Another Playlist</button>
-    </div>
-  `;
+  const app = document.getElementById('app');
+  const container = document.createElement('div');
+  container.className = 'error';
+
+  const heading = document.createElement('h2');
+  heading.textContent = "❌ Couldn't complete migration";
+
+  const message = document.createElement('p');
+  message.textContent = error || 'An unknown error occurred.';
+
+  container.appendChild(heading);
+  container.appendChild(message);
+  container.appendChild(createResetButton());
+  app.replaceChildren(container);
 }
