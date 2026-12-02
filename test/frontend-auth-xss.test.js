@@ -61,6 +61,24 @@ function findElements(root, predicate) {
   return matches;
 }
 
+function createMemoryStorage(initial = {}) {
+  const store = new Map(Object.entries(initial));
+  return {
+    getItem(key) {
+      return store.has(key) ? store.get(key) : null;
+    },
+    setItem(key, val) {
+      store.set(key, String(val));
+    },
+    removeItem(key) {
+      store.delete(key);
+    },
+    dump() {
+      return Object.fromEntries(store.entries());
+    },
+  };
+}
+
 function setupEnvironment({
   origin = 'https://regi-lpf-s2y.vercel.app',
   hostname = 'regilpf-s2y.vercel.app',
@@ -68,6 +86,8 @@ function setupEnvironment({
   youtubeUrl = '',
   fetchImpl,
   openImpl,
+  localStorage = createMemoryStorage(),
+  sessionStorage = createMemoryStorage(),
 } = {}) {
   const appEl = createElement('div');
   const spotifyInput = createElement('input');
@@ -104,6 +124,8 @@ function setupEnvironment({
         reloadCount += 1;
       },
     },
+    localStorage,
+    sessionStorage,
     open: openImpl || (() => ({ closed: false })),
     addEventListener(type, handler) {
       if (!windowListeners.has(type)) {
@@ -128,6 +150,8 @@ function setupEnvironment({
     window: globalThis.window,
     document: globalThis.document,
     location: globalThis.location,
+    localStorage: globalThis.localStorage,
+    sessionStorage: globalThis.sessionStorage,
     fetch: globalThis.fetch,
     setInterval: globalThis.setInterval,
     clearInterval: globalThis.clearInterval,
@@ -137,6 +161,8 @@ function setupEnvironment({
   globalThis.window = mockWindow;
   globalThis.document = mockDocument;
   globalThis.location = mockWindow.location;
+  globalThis.localStorage = localStorage;
+  globalThis.sessionStorage = sessionStorage;
   globalThis.fetch = fetchImpl;
   globalThis.setInterval = (fn) => {
     const id = nextTimerId++;
@@ -156,6 +182,8 @@ function setupEnvironment({
     exportsObj,
     appEl,
     mockWindow,
+    localStorage,
+    sessionStorage,
     getReloadCount: () => reloadCount,
     runIntervals: () => {
       for (const fn of [...timers.values()]) {
@@ -165,9 +193,12 @@ function setupEnvironment({
     getActiveTimerCount: () => timers.size,
     getClearedTimerIds: () => clearedTimerIds,
     restore() {
+      exportsObj.stopJobPolling();
       globalThis.window = originals.window;
       globalThis.document = originals.document;
       globalThis.location = originals.location;
+      globalThis.localStorage = originals.localStorage;
+      globalThis.sessionStorage = originals.sessionStorage;
       globalThis.fetch = originals.fetch;
       globalThis.setInterval = originals.setInterval;
       globalThis.clearInterval = originals.clearInterval;
@@ -391,4 +422,292 @@ test('loginWithYouTube handles blocked popups and startMigration rejections grac
   } finally {
     missingUrlEnv.restore();
   }
+});
+
+test('postMessage with code exchanges handoff code, saves sessionStorage token, and sends Bearer header on migrate and poll', async () => {
+  const fetchCalls = [];
+  const popupWindow = { closed: false };
+  const handoffCode = 'a'.repeat(64);
+  const sessionToken = 'tok_session_123';
+  const jobId = 'job-bearer-1';
+
+  const env = setupEnvironment({
+    fetchImpl: async (url, options = {}) => {
+      fetchCalls.push({ url, options });
+      if (url.endsWith('/check-auth')) {
+        return { ok: false, status: 401 };
+      }
+      if (url.endsWith('/auth/exchange')) {
+        return {
+          ok: true,
+          status: 200,
+          json: async () => ({ sessionToken }),
+        };
+      }
+      if (url.endsWith('/migrate/spotify-to-youtube')) {
+        return {
+          ok: true,
+          status: 202,
+          json: async () => ({ jobId, status: 'queued', totalTracks: 2 }),
+        };
+      }
+      if (url.endsWith(`/jobs/${jobId}`)) {
+        return {
+          ok: true,
+          status: 200,
+          json: async () => ({
+            jobId,
+            status: 'completed',
+            youtubePlaylistUrl: 'https://www.youtube.com/playlist?list=PL_BEARER',
+          }),
+        };
+      }
+      throw new Error(`Unexpected fetch: ${url}`);
+    },
+    openImpl: () => popupWindow,
+  });
+
+  try {
+    await env.exportsObj.loginWithYouTube();
+
+    env.mockWindow.dispatchMessage({
+      origin: 'https://regi-lpf-s2y.vercel.app',
+      data: { type: 'youtube-auth-success', code: handoffCode },
+    });
+
+    await new Promise((resolve) => setImmediate(resolve));
+    await new Promise((resolve) => setImmediate(resolve));
+
+    assert.equal(
+      env.sessionStorage.getItem(env.exportsObj.AUTH_TOKEN_STORAGE_KEY),
+      sessionToken
+    );
+
+    const exchangeCall = fetchCalls.find((c) => c.url.endsWith('/auth/exchange'));
+    assert.ok(exchangeCall);
+    assert.equal(exchangeCall.options.method, 'POST');
+    assert.equal(exchangeCall.options.credentials, 'include');
+    assert.deepEqual(JSON.parse(exchangeCall.options.body), { code: handoffCode });
+
+    const migrateCall = fetchCalls.find((c) => c.url.endsWith('/migrate/spotify-to-youtube'));
+    assert.ok(migrateCall);
+    assert.equal(migrateCall.options.credentials, 'include');
+    assert.equal(migrateCall.options.headers.Authorization, `Bearer ${sessionToken}`);
+
+    const pollCall = fetchCalls.find((c) => c.url.endsWith(`/jobs/${jobId}`));
+    assert.ok(pollCall);
+    assert.equal(pollCall.options.credentials, 'include');
+    assert.equal(pollCall.options.headers.Authorization, `Bearer ${sessionToken}`);
+  } finally {
+    env.restore();
+  }
+});
+
+test('COOP fallback consumes localStorage s2y_oauth_handoff when popup closes without postMessage and migrates with Bearer header', async () => {
+  const fetchCalls = [];
+  const popupWindow = { closed: false };
+  const handoffCode = 'b'.repeat(64);
+  const sessionToken = 'tok_coop_456';
+
+  const env = setupEnvironment({
+    localStorage: createMemoryStorage({
+      s2y_oauth_handoff: JSON.stringify({ code: 'stale_code', ts: Date.now() }),
+    }),
+    fetchImpl: async (url, options = {}) => {
+      fetchCalls.push({ url, options });
+      if (url.endsWith('/check-auth')) {
+        return { ok: false, status: 401 };
+      }
+      if (url.endsWith('/auth/exchange')) {
+        return {
+          ok: true,
+          status: 200,
+          json: async () => ({ sessionToken }),
+        };
+      }
+      if (url.endsWith('/migrate/spotify-to-youtube')) {
+        return {
+          ok: true,
+          status: 200,
+          json: async () => ({ youtubePlaylistUrl: 'https://www.youtube.com/playlist?list=PL_COOP' }),
+        };
+      }
+      throw new Error(`Unexpected fetch: ${url}`);
+    },
+    openImpl: () => popupWindow,
+  });
+
+  try {
+    await env.exportsObj.loginWithYouTube();
+
+    // Stale handoff code must have been cleared before opening the popup
+    assert.equal(env.localStorage.getItem(env.exportsObj.OAUTH_HANDOFF_STORAGE_KEY), null);
+
+    // Simulate popup writing COOP fallback to localStorage and closing with window.opener === null
+    env.localStorage.setItem(
+      env.exportsObj.OAUTH_HANDOFF_STORAGE_KEY,
+      JSON.stringify({ code: handoffCode, ts: Date.now() })
+    );
+    popupWindow.closed = true;
+    env.runIntervals();
+
+    await new Promise((resolve) => setImmediate(resolve));
+    await new Promise((resolve) => setImmediate(resolve));
+
+    assert.equal(env.localStorage.getItem(env.exportsObj.OAUTH_HANDOFF_STORAGE_KEY), null);
+    assert.equal(
+      env.sessionStorage.getItem(env.exportsObj.AUTH_TOKEN_STORAGE_KEY),
+      sessionToken
+    );
+
+    const exchangeCall = fetchCalls.find((c) => c.url.endsWith('/auth/exchange'));
+    assert.ok(exchangeCall);
+    assert.deepEqual(JSON.parse(exchangeCall.options.body), { code: handoffCode });
+
+    const migrateCall = fetchCalls.find((c) => c.url.endsWith('/migrate/spotify-to-youtube'));
+    assert.ok(migrateCall);
+    assert.equal(migrateCall.options.headers.Authorization, `Bearer ${sessionToken}`);
+  } finally {
+    env.restore();
+  }
+});
+
+test('401 on /check-auth or /migrate/spotify-to-youtube clears stale sessionStorage token', async () => {
+  const popupWindow = { closed: false };
+  const checkAuthEnv = setupEnvironment({
+    sessionStorage: createMemoryStorage({ s2y_auth_session_token: 'stale-check-auth-token' }),
+    fetchImpl: async (url, options = {}) => {
+      if (url.endsWith('/check-auth')) {
+        assert.equal(options.headers.Authorization, 'Bearer stale-check-auth-token');
+        return { ok: false, status: 401 };
+      }
+      throw new Error(`Unexpected fetch: ${url}`);
+    },
+    openImpl: () => popupWindow,
+  });
+
+  try {
+    await checkAuthEnv.exportsObj.loginWithYouTube();
+    assert.equal(
+      checkAuthEnv.sessionStorage.getItem(checkAuthEnv.exportsObj.AUTH_TOKEN_STORAGE_KEY),
+      null
+    );
+    // Clean up popup listeners/channel opened during loginWithYouTube
+    checkAuthEnv.mockWindow.dispatchMessage({
+      origin: 'https://regi-lpf-s2y.vercel.app',
+      data: { type: 'youtube-auth-success' },
+    });
+    await new Promise((resolve) => setImmediate(resolve));
+  } finally {
+    checkAuthEnv.restore();
+  }
+
+  const migrateEnv = setupEnvironment({
+    sessionStorage: createMemoryStorage({ s2y_auth_session_token: 'stale-migrate-token' }),
+    fetchImpl: async (url, options = {}) => {
+      if (url.endsWith('/migrate/spotify-to-youtube')) {
+        assert.equal(options.headers.Authorization, 'Bearer stale-migrate-token');
+        return {
+          ok: false,
+          status: 401,
+          json: async () => ({ error: 'Not authenticated' }),
+        };
+      }
+      throw new Error(`Unexpected fetch: ${url}`);
+    },
+  });
+
+  try {
+    await assert.rejects(() => migrateEnv.exportsObj.startMigration(), /Not authenticated/);
+    assert.equal(
+      migrateEnv.sessionStorage.getItem(migrateEnv.exportsObj.AUTH_TOKEN_STORAGE_KEY),
+      null
+    );
+  } finally {
+    migrateEnv.restore();
+  }
+});
+
+test('youtube-auth-success.html extracts #code, scrubs URL, writes localStorage fallback, and posts code', () => {
+  const html = fs.readFileSync(
+    path.resolve(__dirname, '..', 'youtube-auth-success.html'),
+    'utf8'
+  );
+  const scriptMatch = html.match(/<script>([\s\S]*?)<\/script>/);
+  assert.ok(scriptMatch);
+
+  const code = 'c'.repeat(64);
+  const replaceStateCalls = [];
+  const postMessageCalls = [];
+  const channelMessages = [];
+  let channelClosed = false;
+  let closeCalled = false;
+  const localStorage = createMemoryStorage();
+
+  const mockWindow = {
+    location: {
+      origin: 'https://regi-lpf-s2y.vercel.app',
+      pathname: '/youtube-auth-success.html',
+      hash: `#code=${code}`,
+      search: '',
+    },
+    history: {
+      replaceState(state, title, url) {
+        replaceStateCalls.push({ state, title, url });
+      },
+    },
+    opener: {
+      closed: false,
+      postMessage(payload, targetOrigin) {
+        postMessageCalls.push({ payload, targetOrigin });
+      },
+    },
+    close() {
+      closeCalled = true;
+    },
+  };
+
+  class MockBroadcastChannel {
+    constructor(name) {
+      this.name = name;
+    }
+    postMessage(msg) {
+      channelMessages.push({ channel: this.name, msg });
+    }
+    close() {
+      channelClosed = true;
+    }
+  }
+
+  const context = {
+    window: mockWindow,
+    localStorage,
+    URLSearchParams,
+    BroadcastChannel: MockBroadcastChannel,
+    Date,
+    JSON,
+  };
+  vm.createContext(context);
+  vm.runInContext(scriptMatch[1], context);
+
+  assert.deepEqual(JSON.parse(JSON.stringify(replaceStateCalls)), [
+    { state: null, title: '', url: '/youtube-auth-success.html' },
+  ]);
+
+  const stored = JSON.parse(localStorage.getItem('s2y_oauth_handoff'));
+  assert.equal(stored.code, code);
+  assert.equal(typeof stored.ts, 'number');
+
+  assert.deepEqual(JSON.parse(JSON.stringify(channelMessages)), [
+    { channel: 's2y_auth', msg: { type: 'youtube-auth-success', code } },
+  ]);
+  assert.equal(channelClosed, true);
+
+  assert.deepEqual(JSON.parse(JSON.stringify(postMessageCalls)), [
+    {
+      payload: { type: 'youtube-auth-success', code },
+      targetOrigin: 'https://regi-lpf-s2y.vercel.app',
+    },
+  ]);
+  assert.equal(closeCalled, true);
 });

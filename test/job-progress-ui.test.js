@@ -81,6 +81,7 @@ function setupEnvironment({
   youtubeUrl = '',
   fetchImpl,
   storage = createMemoryStorage(),
+  sessionStorage = createMemoryStorage(),
 } = {}) {
   const appEl = createElement('div');
   const spotifyInput = createElement('input');
@@ -116,6 +117,7 @@ function setupEnvironment({
       },
     },
     localStorage: storage,
+    sessionStorage,
     addEventListener() { },
     removeEventListener() { },
   };
@@ -125,6 +127,7 @@ function setupEnvironment({
     document: globalThis.document,
     location: globalThis.location,
     localStorage: globalThis.localStorage,
+    sessionStorage: globalThis.sessionStorage,
     fetch: globalThis.fetch,
     setInterval: globalThis.setInterval,
     clearInterval: globalThis.clearInterval,
@@ -135,6 +138,7 @@ function setupEnvironment({
   globalThis.document = mockDocument;
   globalThis.location = mockWindow.location;
   globalThis.localStorage = storage;
+  globalThis.sessionStorage = sessionStorage;
   globalThis.fetch = fetchImpl;
   globalThis.setInterval = (fn, ms) => {
     const id = nextTimerId++;
@@ -153,6 +157,7 @@ function setupEnvironment({
     exportsObj,
     appEl,
     storage,
+    sessionStorage,
     getReloadCount: () => reloadCount,
     getTimers: () => [...timers.values()],
     async runIntervals() {
@@ -166,6 +171,7 @@ function setupEnvironment({
       globalThis.document = originals.document;
       globalThis.location = originals.location;
       globalThis.localStorage = originals.localStorage;
+      globalThis.sessionStorage = originals.sessionStorage;
       globalThis.fetch = originals.fetch;
       globalThis.setInterval = originals.setInterval;
       globalThis.clearInterval = originals.clearInterval;
@@ -504,5 +510,57 @@ test('showQuotaPausedScreen Start New Migration clears active job and throwing l
     });
   } finally {
     throwingEnv.restore();
+  }
+});
+
+test('startMigration and pollJobStatus send Bearer token from sessionStorage and clear it on 401', async () => {
+  const jobId = 'job-bearer-ui-1';
+  const sessionToken = 'tok_ui_789';
+  const sessionStorage = createMemoryStorage({ s2y_auth_session_token: sessionToken });
+  let pollCount = 0;
+
+  const env = setupEnvironment({
+    sessionStorage,
+    fetchImpl: async (url, options = {}) => {
+      if (url.endsWith('/migrate/spotify-to-youtube')) {
+        assert.equal(options.credentials, 'include');
+        assert.equal(options.headers.Authorization, `Bearer ${sessionToken}`);
+        return {
+          ok: true,
+          status: 202,
+          json: async () => ({ jobId, status: 'queued', totalTracks: 1 }),
+        };
+      }
+      if (url.endsWith(`/jobs/${jobId}`)) {
+        assert.equal(options.credentials, 'include');
+        assert.equal(options.headers.Authorization, `Bearer ${sessionToken}`);
+        pollCount += 1;
+        if (pollCount === 1) {
+          return {
+            ok: true,
+            status: 200,
+            json: async () => ({ jobId, status: 'running', totalTracks: 1, insertedCount: 0, failedCount: 0 }),
+          };
+        }
+        return {
+          ok: false,
+          status: 401,
+          json: async () => ({ error: 'Session expired' }),
+        };
+      }
+      throw new Error(`Unexpected fetch: ${url}`);
+    },
+  });
+
+  try {
+    await env.exportsObj.startMigration();
+    assert.equal(env.sessionStorage.getItem(env.exportsObj.AUTH_TOKEN_STORAGE_KEY), sessionToken);
+
+    await env.runIntervals();
+    await new Promise((resolve) => setImmediate(resolve));
+    assert.equal(env.sessionStorage.getItem(env.exportsObj.AUTH_TOKEN_STORAGE_KEY), null);
+    assert.equal(env.storage.getItem(env.exportsObj.ACTIVE_JOB_STORAGE_KEY), null);
+  } finally {
+    env.restore();
   }
 });

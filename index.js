@@ -1,4 +1,6 @@
 const ACTIVE_JOB_STORAGE_KEY = 's2y_active_job_id';
+const AUTH_TOKEN_STORAGE_KEY = 's2y_auth_session_token';
+const OAUTH_HANDOFF_STORAGE_KEY = 's2y_oauth_handoff';
 const ACTIVE_POLL_INTERVAL_MS = 2500;
 const QUOTA_POLL_INTERVAL_MS = 30000;
 
@@ -52,6 +54,118 @@ function clearActiveJobId() {
   }
 }
 
+function getSessionStorage() {
+  try {
+    if (typeof sessionStorage !== 'undefined' && sessionStorage) {
+      return sessionStorage;
+    }
+    if (typeof window !== 'undefined' && window.sessionStorage) {
+      return window.sessionStorage;
+    }
+  } catch {
+    return null;
+  }
+  return null;
+}
+
+function saveAuthToken(token) {
+  if (!token) {
+    return;
+  }
+  try {
+    const storage = getSessionStorage();
+    storage?.setItem(AUTH_TOKEN_STORAGE_KEY, String(token));
+  } catch {
+    // Ignore storage quota or security errors
+  }
+}
+
+function getAuthToken() {
+  try {
+    const storage = getSessionStorage();
+    return storage?.getItem(AUTH_TOKEN_STORAGE_KEY) || null;
+  } catch {
+    return null;
+  }
+}
+
+function clearAuthToken() {
+  try {
+    const storage = getSessionStorage();
+    storage?.removeItem(AUTH_TOKEN_STORAGE_KEY);
+  } catch {
+    // Ignore storage errors
+  }
+}
+
+function clearStoredHandoffCode() {
+  try {
+    const storage = getStorage();
+    storage?.removeItem(OAUTH_HANDOFF_STORAGE_KEY);
+  } catch {
+    // Ignore storage errors
+  }
+}
+
+function consumeStoredHandoffCode(maxAgeMs = 60000) {
+  try {
+    const storage = getStorage();
+    const raw = storage?.getItem(OAUTH_HANDOFF_STORAGE_KEY);
+    storage?.removeItem(OAUTH_HANDOFF_STORAGE_KEY);
+    if (!raw) {
+      return null;
+    }
+    const parsed = JSON.parse(raw);
+    if (
+      parsed &&
+      typeof parsed.code === 'string' &&
+      parsed.code &&
+      typeof parsed.ts === 'number' &&
+      Number.isFinite(parsed.ts) &&
+      Date.now() - parsed.ts < maxAgeMs
+    ) {
+      return parsed.code;
+    }
+    return null;
+  } catch {
+    return null;
+  }
+}
+
+function buildAuthHeaders(extraHeaders = {}) {
+  const headers = { ...extraHeaders };
+  const token = getAuthToken();
+  if (token) {
+    headers.Authorization = `Bearer ${token}`;
+  }
+  return headers;
+}
+
+async function exchangeAuthCode(code) {
+  if (!code) {
+    return null;
+  }
+
+  const res = await fetch(`${resolveApiBaseUrl()}/auth/exchange`, {
+    method: 'POST',
+    credentials: 'include',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ code }),
+  });
+
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) {
+    throw new Error(data.error || 'Failed to complete authentication exchange');
+  }
+
+  if (data.sessionToken) {
+    saveAuthToken(data.sessionToken);
+  }
+  clearStoredHandoffCode();
+
+  return data.sessionToken || null;
+}
+
 function resolveApiBaseUrl(
   loc = typeof window !== 'undefined' ? window.location : undefined,
   override = typeof window !== 'undefined' ? window.S2Y_API_BASE_URL : undefined
@@ -90,7 +204,11 @@ async function loginWithYouTube() {
   try {
     const authRes = await fetch(`${apiBaseUrl}/check-auth`, {
       credentials: 'include',
+      headers: buildAuthHeaders(),
     });
+    if (authRes.status === 401) {
+      clearAuthToken();
+    }
     isAuthenticated = authRes.ok;
   } catch {
     isAuthenticated = false;
@@ -105,6 +223,8 @@ async function loginWithYouTube() {
     return;
   }
 
+  clearStoredHandoffCode();
+
   const authWindow = window.open(
     `${apiBaseUrl}/auth/youtube`,
     'YouTube Login',
@@ -118,22 +238,35 @@ async function loginWithYouTube() {
 
   let completed = false;
   let interval = null;
+  let authChannel = null;
 
   const cleanup = () => {
     window.removeEventListener('message', handleMessage);
+    if (authChannel) {
+      try {
+        authChannel.close();
+      } catch {
+        // Ignore BroadcastChannel close errors
+      }
+      authChannel = null;
+    }
     if (interval !== null) {
       clearInterval(interval);
       interval = null;
     }
   };
 
-  const completeAuth = async () => {
+  const completeAuth = async (handoffCode) => {
     if (completed) {
       return;
     }
     completed = true;
     cleanup();
     try {
+      const codeToExchange = handoffCode || consumeStoredHandoffCode();
+      if (codeToExchange) {
+        await exchangeAuthCode(codeToExchange);
+      }
       await startMigration();
     } catch (err) {
       showErrorScreen(err.message);
@@ -142,11 +275,24 @@ async function loginWithYouTube() {
 
   const handleMessage = (event) => {
     if (event.origin === window.location.origin && event.data?.type === 'youtube-auth-success') {
-      completeAuth();
+      completeAuth(event.data.code);
     }
   };
 
   window.addEventListener('message', handleMessage);
+
+  if (typeof BroadcastChannel === 'function') {
+    try {
+      authChannel = new BroadcastChannel('s2y_auth');
+      authChannel.onmessage = (msgEvent) => {
+        if (msgEvent?.data?.type === 'youtube-auth-success') {
+          completeAuth(msgEvent.data.code);
+        }
+      };
+    } catch {
+      authChannel = null;
+    }
+  }
 
   if (!completed) {
     interval = setInterval(() => {
@@ -171,9 +317,13 @@ async function startMigration() {
     const res = await fetch(`${resolveApiBaseUrl()}/migrate/spotify-to-youtube`, {
       method: 'POST',
       credentials: 'include',
-      headers: { 'Content-Type': 'application/json' },
+      headers: buildAuthHeaders({ 'Content-Type': 'application/json' }),
       body: body
     });
+
+    if (res.status === 401) {
+      clearAuthToken();
+    }
 
     const data = await res.json().catch(() => ({}));
 
@@ -412,6 +562,7 @@ async function pollJobStatus(jobId) {
   try {
     const res = await fetch(`${resolveApiBaseUrl()}/jobs/${encodeURIComponent(jobId)}`, {
       credentials: 'include',
+      headers: buildAuthHeaders(),
     });
 
     if (generation !== pollGeneration) {
@@ -426,6 +577,9 @@ async function pollJobStatus(jobId) {
     }
 
     if (res.status === 401 || res.status === 403) {
+      if (res.status === 401) {
+        clearAuthToken();
+      }
       const errData = await res.json().catch(() => ({}));
       stopJobPolling();
       clearActiveJobId();
@@ -576,9 +730,16 @@ if (typeof document !== 'undefined') {
 
 const S2YExports = {
   ACTIVE_JOB_STORAGE_KEY,
+  AUTH_TOKEN_STORAGE_KEY,
+  OAUTH_HANDOFF_STORAGE_KEY,
   saveActiveJobId,
   getActiveJobId,
   clearActiveJobId,
+  saveAuthToken,
+  getAuthToken,
+  clearAuthToken,
+  buildAuthHeaders,
+  exchangeAuthCode,
   resolveApiBaseUrl,
   isSafeHttpUrl,
   showLoadingScreen,
