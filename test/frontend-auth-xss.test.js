@@ -62,7 +62,7 @@ function findElements(root, predicate) {
 }
 
 function setupEnvironment({
-  origin = 'https://regilpf-s2y.vercel.app',
+  origin = 'https://regi-lpf-s2y.vercel.app',
   hostname = 'regilpf-s2y.vercel.app',
   spotifyUrl = 'https://open.spotify.com/playlist/123',
   youtubeUrl = '',
@@ -343,7 +343,7 @@ test('loginWithYouTube runs startMigration only once across postMessage and auth
 
     // Valid postMessage triggers migration and cleans up listener + interval
     env.mockWindow.dispatchMessage({
-      origin: 'https://regilpf-s2y.vercel.app',
+      origin: 'https://regi-lpf-s2y.vercel.app',
       data: { type: 'youtube-auth-success' },
     });
 

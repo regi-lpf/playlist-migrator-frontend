@@ -1,6 +1,6 @@
 # playlist-migrator-frontend
 
-[![Vercel Deployment](https://img.shields.io/vercel/https/regilpf-s2y.vercel.app?style=for-the-badge&label=Frontend)](https://regilpf-s2y.vercel.app)
+[![Vercel Deployment](https://img.shields.io/vercel/https/regilpf-s2y.vercel.app?style=for-the-badge&label=Frontend)](https://regi-lpf-s2y.vercel.app)
 [![Render Deployment](https://img.shields.io/badge/Backend-Render-blue?style=for-the-badge)](https://render.com)
 [![License](https://img.shields.io/github/license/regilpf/playlist-migrator-frontend?style=for-the-badge)](LICENSE)
 
@@ -21,7 +21,7 @@
 
 ### 🚀 Live Demo
 
-👉 [**Try it out here**](https://regilpf-s2y.vercel.app)
+👉 [**Try it out here**](https://regi-lpf-s2y.vercel.app)
 
 ---
 

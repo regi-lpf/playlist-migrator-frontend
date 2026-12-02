@@ -109,15 +109,15 @@ function setupEnvironment({
 
   const mockWindow = {
     location: {
-      origin: 'https://regilpf-s2y.vercel.app',
+      origin: 'https://regi-lpf-s2y.vercel.app',
       hostname: 'regilpf-s2y.vercel.app',
       reload() {
         reloadCount += 1;
       },
     },
     localStorage: storage,
-    addEventListener() {},
-    removeEventListener() {},
+    addEventListener() { },
+    removeEventListener() { },
   };
 
   const originals = {
