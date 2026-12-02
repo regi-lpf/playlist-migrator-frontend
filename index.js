@@ -302,8 +302,78 @@ function showProgressScreen(job) {
   app.replaceChildren(container);
 }
 
-function showQuotaPausedScreen(job, _onCheckNow) {
-  showProgressScreen(job);
+function showQuotaPausedScreen(job, onCheckNow) {
+  const app = document.getElementById('app');
+  if (!app) {
+    return;
+  }
+
+  const container = document.createElement('div');
+  container.className = 'quota-paused';
+
+  const heading = document.createElement('h2');
+  heading.textContent = '⏸️ Migration Paused (Quota Reached)';
+  container.appendChild(heading);
+
+  const notice = document.createElement('div');
+  notice.className = 'quota-notice';
+
+  const explanation = document.createElement('p');
+  explanation.textContent =
+    'Daily YouTube API quota was reached. Your migration has been paused safely without losing progress.';
+  notice.appendChild(explanation);
+
+  if (job?.playlistName) {
+    const playlistEl = document.createElement('p');
+    playlistEl.className = 'playlist-name';
+    playlistEl.textContent = job.playlistName;
+    notice.appendChild(playlistEl);
+  }
+
+  const total = Number(job?.totalTracks) || 0;
+  const inserted = Number(job?.insertedCount) || 0;
+  const progressText = document.createElement('p');
+  progressText.className = 'progress-counter';
+  progressText.textContent = `${inserted} / ${total} tracks migrated so far`;
+  notice.appendChild(progressText);
+
+  if (job?.resumeAfter) {
+    const parsedDate = new Date(job.resumeAfter);
+    if (!Number.isNaN(parsedDate.getTime())) {
+      const resumeEl = document.createElement('p');
+      resumeEl.className = 'resume-after';
+      resumeEl.textContent = `Resume after: ${parsedDate.toLocaleString()}`;
+      notice.appendChild(resumeEl);
+    }
+  }
+
+  if (isSafeHttpUrl(job?.youtubePlaylistUrl)) {
+    const partialEl = document.createElement('p');
+    partialEl.textContent = 'Partial playlist: ';
+    const link = document.createElement('a');
+    link.href = job.youtubePlaylistUrl;
+    link.target = '_blank';
+    link.rel = 'noopener noreferrer';
+    link.textContent = job.youtubePlaylistUrl;
+    partialEl.appendChild(link);
+    notice.appendChild(partialEl);
+  }
+
+  container.appendChild(notice);
+
+  const checkBtn = document.createElement('button');
+  checkBtn.textContent = 'Check Status Now';
+  checkBtn.addEventListener('click', () => {
+    if (typeof onCheckNow === 'function') {
+      onCheckNow();
+    } else if (job?.jobId) {
+      pollJobStatus(job.jobId);
+    }
+  });
+  container.appendChild(checkBtn);
+
+  container.appendChild(createResetButton('Start New Migration', 'secondary-btn'));
+  app.replaceChildren(container);
 }
 
 function stopJobPolling() {
@@ -406,7 +476,7 @@ function startJobPolling(jobId) {
   return pollJobStatus(jobId);
 }
 
-function showSuccessScreen(playlistUrl) {
+function showSuccessScreen(playlistUrl, details = {}) {
   const app = document.getElementById('app');
   const container = document.createElement('div');
   container.className = 'success';
@@ -431,6 +501,37 @@ function showSuccessScreen(playlistUrl) {
     const fallback = document.createElement('p');
     fallback.textContent = 'Invalid playlist URL returned.';
     container.appendChild(fallback);
+  }
+
+  const failedTracks = Array.isArray(details?.failedTracks) ? details.failedTracks : [];
+  if (details?.insertedCount != null) {
+    const summaryEl = document.createElement('p');
+    summaryEl.className = 'migration-summary';
+    const totalPart = details.totalTracks != null ? ` / ${details.totalTracks}` : '';
+    const failedCount = details.failedCount ?? failedTracks.length;
+    const failedPart = failedCount > 0 ? ` (${failedCount} skipped or failed)` : '';
+    summaryEl.textContent = `${details.insertedCount}${totalPart} tracks migrated${failedPart}`;
+    container.appendChild(summaryEl);
+  }
+
+  if (failedTracks.length > 0) {
+    const detailsEl = document.createElement('details');
+    detailsEl.className = 'failed-tracks';
+
+    const summary = document.createElement('summary');
+    summary.textContent = `${failedTracks.length} track(s) skipped or failed`;
+    detailsEl.appendChild(summary);
+
+    const list = document.createElement('ul');
+    for (const track of failedTracks) {
+      const item = document.createElement('li');
+      const artistPrefix = track.artist ? `${track.artist} - ` : '';
+      const errorSuffix = track.errorMessage ? `: ${track.errorMessage}` : '';
+      item.textContent = `${artistPrefix}${track.trackName} (${track.status}${errorSuffix})`;
+      list.appendChild(item);
+    }
+    detailsEl.appendChild(list);
+    container.appendChild(detailsEl);
   }
 
   container.appendChild(createResetButton());
