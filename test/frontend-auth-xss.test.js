@@ -15,6 +15,7 @@ function createElement(tagName) {
     target: '',
     rel: '',
     value: '',
+    disabled: false,
     _textContent: '',
     get textContent() {
       return this._textContent;
@@ -94,6 +95,8 @@ function setupEnvironment({
   spotifyInput.value = spotifyUrl;
   const youtubeInput = createElement('input');
   youtubeInput.value = youtubeUrl;
+  const migrateBtn = createElement('button');
+  migrateBtn.textContent = 'Migrate';
 
   let reloadCount = 0;
   const windowListeners = new Map();
@@ -106,6 +109,7 @@ function setupEnvironment({
       if (id === 'app') return appEl;
       if (id === 'spotifyUrl') return spotifyInput;
       if (id === 'youtubeUrl') return youtubeInput;
+      if (id === 'migrateBtn') return migrateBtn;
       return null;
     },
     createElement(tag) {
@@ -181,6 +185,9 @@ function setupEnvironment({
   return {
     exportsObj,
     appEl,
+    spotifyInput,
+    youtubeInput,
+    migrateBtn,
     mockWindow,
     localStorage,
     sessionStorage,
@@ -710,4 +717,194 @@ test('youtube-auth-success.html extracts #code, scrubs URL, writes localStorage 
     },
   ]);
   assert.equal(closeCalled, true);
+});
+
+test('validateMigrationInputs and loginWithYouTube reject invalid URLs before /check-auth or window.open while preserving inputs', async () => {
+  const fetchCalls = [];
+  let openCalled = false;
+
+  const env = setupEnvironment({
+    spotifyUrl: 'https://open.spotify.com/track/not-a-playlist',
+    youtubeUrl: '',
+    fetchImpl: async (url) => {
+      fetchCalls.push(url);
+      if (url.endsWith('/check-auth')) {
+        return { ok: true, status: 200 };
+      }
+      if (url.endsWith('/migrate/spotify-to-youtube')) {
+        return {
+          ok: true,
+          status: 200,
+          json: async () => ({ youtubePlaylistUrl: 'https://www.youtube.com/playlist?list=PL_VALID' }),
+        };
+      }
+      throw new Error(`Unexpected fetch: ${url}`);
+    },
+    openImpl: () => {
+      openCalled = true;
+      return { closed: false };
+    },
+  });
+
+  try {
+    const { validateMigrationInputs, loginWithYouTube } = env.exportsObj;
+
+    assert.equal(validateMigrationInputs('', ''), 'Spotify Playlist URL needed for this operation');
+    assert.equal(validateMigrationInputs('   ', ''), 'Spotify Playlist URL needed for this operation');
+    assert.equal(
+      validateMigrationInputs('https://open.spotify.com/track/123', ''),
+      'Please enter a valid Spotify playlist URL.'
+    );
+    assert.equal(
+      validateMigrationInputs('https://open.spotify.com/playlist/37i9dQZF1DXcBWIGoYBM5M', 'https://youtube.com/watch?v=123'),
+      'Please enter a valid YouTube playlist URL.'
+    );
+    assert.equal(
+      validateMigrationInputs(
+        'https://open.spotify.com/playlist/37i9dQZF1DXcBWIGoYBM5M',
+        'https://www.youtube.com/playlist?list=PL123_abc-XYZ'
+      ),
+      null
+    );
+
+    env.appEl.replaceChildren(env.spotifyInput, env.youtubeInput, env.migrateBtn);
+
+    // Invalid Spotify URL
+    await loginWithYouTube();
+    assert.equal(fetchCalls.length, 0);
+    assert.equal(openCalled, false);
+    assert.equal(env.appEl.children.includes(env.spotifyInput), true);
+    assert.equal(env.appEl.children.includes(env.youtubeInput), true);
+
+    let formErrors = findElements(env.appEl, (el) => el.className === 'form-error');
+    assert.equal(formErrors.length, 1);
+    assert.equal(formErrors[0].textContent, 'Please enter a valid Spotify playlist URL.');
+
+    // Fix Spotify URL, set invalid YouTube URL -> updates existing .form-error without duplicating
+    env.spotifyInput.value = 'https://open.spotify.com/playlist/abc123';
+    env.youtubeInput.value = 'https://www.youtube.com/watch?v=dQw4w9WgXcQ';
+    await loginWithYouTube();
+    assert.equal(fetchCalls.length, 0);
+    assert.equal(openCalled, false);
+    assert.equal(env.appEl.children.includes(env.spotifyInput), true);
+    assert.equal(env.appEl.children.includes(env.youtubeInput), true);
+
+    formErrors = findElements(env.appEl, (el) => el.className === 'form-error');
+    assert.equal(formErrors.length, 1);
+    assert.equal(formErrors[0].textContent, 'Please enter a valid YouTube playlist URL.');
+
+    // Fix YouTube URL -> clears error and proceeds
+    env.youtubeInput.value = 'https://www.youtube.com/playlist?list=PL_TARGET';
+    await loginWithYouTube();
+    assert.equal(fetchCalls.length, 2);
+  } finally {
+    env.restore();
+  }
+});
+
+test('popup closed manually without postMessage and /check-auth 401 shows inline cancellation error without calling /migrate', async () => {
+  const fetchCalls = [];
+  const popupWindow = { closed: false };
+
+  const env = setupEnvironment({
+    fetchImpl: async (url) => {
+      fetchCalls.push(url);
+      if (url.endsWith('/check-auth')) {
+        return { ok: false, status: 401 };
+      }
+      throw new Error(`Unexpected fetch: ${url}`);
+    },
+    openImpl: () => popupWindow,
+  });
+
+  try {
+    env.appEl.replaceChildren(env.spotifyInput, env.youtubeInput, env.migrateBtn);
+
+    await env.exportsObj.loginWithYouTube();
+    assert.equal(env.migrateBtn.disabled, true);
+
+    popupWindow.closed = true;
+    env.runIntervals();
+    await new Promise((resolve) => setImmediate(resolve));
+    await new Promise((resolve) => setImmediate(resolve));
+
+    const checkAuthCalls = fetchCalls.filter((u) => u.endsWith('/check-auth'));
+    const migrateCalls = fetchCalls.filter((u) => u.endsWith('/migrate/spotify-to-youtube'));
+    assert.equal(checkAuthCalls.length, 2);
+    assert.equal(migrateCalls.length, 0);
+
+    const formErrors = findElements(env.appEl, (el) => el.className === 'form-error');
+    assert.equal(formErrors.length, 1);
+    assert.equal(formErrors[0].textContent, 'YouTube sign-in was cancelled or did not complete.');
+    assert.equal(env.appEl.children.includes(env.spotifyInput), true);
+    assert.equal(env.appEl.children.includes(env.youtubeInput), true);
+    assert.equal(env.migrateBtn.disabled, false);
+  } finally {
+    env.restore();
+  }
+});
+
+test('loginWithYouTube re-entrancy guard ignores double-clicks while /check-auth or popup is active', async () => {
+  let checkAuthCount = 0;
+  let openCount = 0;
+  let migrateCount = 0;
+  let resolveCheckAuth;
+  const popupWindow = { closed: false };
+
+  const env = setupEnvironment({
+    fetchImpl: async (url) => {
+      if (url.endsWith('/check-auth')) {
+        checkAuthCount += 1;
+        return new Promise((resolve) => {
+          resolveCheckAuth = resolve;
+        });
+      }
+      if (url.endsWith('/migrate/spotify-to-youtube')) {
+        migrateCount += 1;
+        return {
+          ok: true,
+          status: 200,
+          json: async () => ({ youtubePlaylistUrl: 'https://www.youtube.com/playlist?list=PL_SINGLE' }),
+        };
+      }
+      throw new Error(`Unexpected fetch: ${url}`);
+    },
+    openImpl: () => {
+      openCount += 1;
+      return popupWindow;
+    },
+  });
+
+  try {
+    const firstCall = env.exportsObj.loginWithYouTube();
+    assert.equal(env.migrateBtn.disabled, true);
+
+    // Second click while /check-auth is still pending
+    await env.exportsObj.loginWithYouTube();
+    assert.equal(checkAuthCount, 1);
+
+    resolveCheckAuth({ ok: false, status: 401 });
+    await firstCall;
+
+    assert.equal(openCount, 1);
+    assert.equal(env.migrateBtn.disabled, true);
+
+    // Third click while popup is open
+    await env.exportsObj.loginWithYouTube();
+    assert.equal(checkAuthCount, 1);
+    assert.equal(openCount, 1);
+
+    // Complete auth via postMessage
+    env.mockWindow.dispatchMessage({
+      origin: 'https://regi-lpf-s2y.vercel.app',
+      data: { type: 'youtube-auth-success' },
+    });
+    await new Promise((resolve) => setImmediate(resolve));
+    await new Promise((resolve) => setImmediate(resolve));
+
+    assert.equal(migrateCount, 1);
+    assert.equal(env.migrateBtn.disabled, false);
+  } finally {
+    env.restore();
+  }
 });

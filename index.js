@@ -3,12 +3,16 @@ const AUTH_TOKEN_STORAGE_KEY = 's2y_auth_session_token';
 const OAUTH_HANDOFF_STORAGE_KEY = 's2y_oauth_handoff';
 const ACTIVE_POLL_INTERVAL_MS = 2500;
 const QUOTA_POLL_INTERVAL_MS = 30000;
+const ERROR_BACKOFF_POLL_INTERVAL_MS = 10000;
+const POLL_ERROR_THRESHOLD = 3;
 
 let activePollTimerId = null;
 let activePollIntervalMs = null;
 let activePollJobId = null;
 let pollGeneration = 0;
 let isPollingRequestInFlight = false;
+let consecutivePollErrors = 0;
+let isAuthFlowInFlight = false;
 
 function getStorage() {
   try {
@@ -197,7 +201,106 @@ if (typeof document !== 'undefined' && typeof window !== 'undefined') {
   }
 }
 
+function validateMigrationInputs(spotifyUrl, youtubeUrl) {
+  if (typeof spotifyUrl !== 'string' || !spotifyUrl.trim()) {
+    return 'Spotify Playlist URL needed for this operation';
+  }
+  if (!/playlist\/([a-zA-Z0-9]+)/.test(spotifyUrl)) {
+    return 'Please enter a valid Spotify playlist URL.';
+  }
+  if (
+    typeof youtubeUrl === 'string' &&
+    youtubeUrl.trim() &&
+    !/list=([a-zA-Z0-9_-]+)/.test(youtubeUrl)
+  ) {
+    return 'Please enter a valid YouTube playlist URL.';
+  }
+  return null;
+}
+
+function getAppChildren(app) {
+  return Array.isArray(app.children) ? app.children : Array.from(app.children || []);
+}
+
+function getAppElement() {
+  if (typeof document === 'undefined' || typeof document.getElementById !== 'function') {
+    return null;
+  }
+  return document.getElementById('app');
+}
+
+function upsertAppParagraph(className, message) {
+  const app = getAppElement();
+  if (!app) {
+    return;
+  }
+  const children = getAppChildren(app);
+  let el = children.find((child) => child.className === className);
+  if (!el) {
+    el = document.createElement('p');
+    el.className = className;
+    app.appendChild(el);
+  }
+  el.textContent = message || '';
+}
+
+function removeAppElementsByClass(className) {
+  const app = getAppElement();
+  if (!app) {
+    return;
+  }
+  const matches = getAppChildren(app).filter((child) => child.className === className);
+  if (matches.length === 0) {
+    return;
+  }
+  for (const el of matches) {
+    if (typeof el.remove === 'function') {
+      el.remove();
+    } else if (typeof app.removeChild === 'function') {
+      app.removeChild(el);
+    } else if (typeof app.replaceChildren === 'function') {
+      const remaining = getAppChildren(app).filter((child) => child.className !== className);
+      app.replaceChildren(...remaining);
+      break;
+    }
+  }
+}
+
+function showFormError(message) {
+  upsertAppParagraph('form-error', message);
+}
+
+function clearFormError() {
+  removeAppElementsByClass('form-error');
+}
+
+function setMigrateButtonDisabled(disabled) {
+  if (typeof document === 'undefined' || typeof document.getElementById !== 'function') {
+    return;
+  }
+  const button = document.getElementById('migrateBtn');
+  if (button) {
+    button.disabled = disabled;
+  }
+}
+
 async function loginWithYouTube() {
+  if (isAuthFlowInFlight) {
+    return;
+  }
+
+  const spotifyUrl = document.getElementById('spotifyUrl')?.value ?? '';
+  const youtubeUrl = document.getElementById('youtubeUrl')?.value ?? '';
+  const validationError = validateMigrationInputs(spotifyUrl, youtubeUrl);
+  if (validationError) {
+    showFormError(validationError);
+    return;
+  }
+  clearFormError();
+
+  isAuthFlowInFlight = true;
+  setMigrateButtonDisabled(true);
+
   const apiBaseUrl = resolveApiBaseUrl();
 
   let isAuthenticated = false;
@@ -219,19 +322,31 @@ async function loginWithYouTube() {
       await startMigration();
     } catch (err) {
       showErrorScreen(err.message);
+    } finally {
+      isAuthFlowInFlight = false;
+      setMigrateButtonDisabled(false);
     }
     return;
   }
 
-  clearStoredHandoffCode();
+  let authWindow = null;
+  try {
+    clearStoredHandoffCode();
 
-  const authWindow = window.open(
-    `${apiBaseUrl}/auth/youtube`,
-    'YouTube Login',
-    'width=500,height=600'
-  );
+    authWindow = window.open(
+      `${apiBaseUrl}/auth/youtube`,
+      'YouTube Login',
+      'width=500,height=600'
+    );
+  } catch (err) {
+    isAuthFlowInFlight = false;
+    setMigrateButtonDisabled(false);
+    throw err;
+  }
 
   if (!authWindow) {
+    isAuthFlowInFlight = false;
+    setMigrateButtonDisabled(false);
     showErrorScreen('Popup was blocked. Please allow popups for this site and try again.');
     return;
   }
@@ -256,7 +371,7 @@ async function loginWithYouTube() {
     }
   };
 
-  const completeAuth = async (handoffCode) => {
+  const completeAuth = async (handoffCode, { fromCloseOnly = false } = {}) => {
     if (completed) {
       return;
     }
@@ -264,12 +379,34 @@ async function loginWithYouTube() {
     cleanup();
     try {
       const codeToExchange = handoffCode || consumeStoredHandoffCode();
+      if (fromCloseOnly && !codeToExchange) {
+        let stillAuthenticated = false;
+        try {
+          const checkRes = await fetch(`${apiBaseUrl}/check-auth`, {
+            credentials: 'include',
+            headers: buildAuthHeaders(),
+          });
+          if (checkRes.status === 401) {
+            clearAuthToken();
+          }
+          stillAuthenticated = checkRes.ok;
+        } catch {
+          stillAuthenticated = false;
+        }
+        if (!stillAuthenticated) {
+          showFormError('YouTube sign-in was cancelled or did not complete.');
+          return;
+        }
+      }
       if (codeToExchange) {
         await exchangeAuthCode(codeToExchange);
       }
       await startMigration();
     } catch (err) {
       showErrorScreen(err.message);
+    } finally {
+      isAuthFlowInFlight = false;
+      setMigrateButtonDisabled(false);
     }
   };
 
@@ -297,7 +434,7 @@ async function loginWithYouTube() {
   if (!completed) {
     interval = setInterval(() => {
       if (authWindow.closed) {
-        completeAuth();
+        completeAuth(undefined, { fromCloseOnly: true });
       }
     }, 500);
   }
@@ -526,8 +663,25 @@ function showQuotaPausedScreen(job, onCheckNow) {
   app.replaceChildren(container);
 }
 
+function showPollWarning(message) {
+  upsertAppParagraph('poll-warning', message);
+}
+
+function clearPollWarning() {
+  removeAppElementsByClass('poll-warning');
+}
+
+function handlePollFailure(jobId) {
+  consecutivePollErrors += 1;
+  if (consecutivePollErrors >= POLL_ERROR_THRESHOLD) {
+    scheduleJobPolling(jobId, ERROR_BACKOFF_POLL_INTERVAL_MS);
+    showPollWarning('Connection issue while checking status — retrying...');
+  }
+}
+
 function stopJobPolling() {
   pollGeneration += 1;
+  consecutivePollErrors = 0;
   if (activePollTimerId !== null) {
     clearInterval(activePollTimerId);
     activePollTimerId = null;
@@ -588,6 +742,7 @@ async function pollJobStatus(jobId) {
     }
 
     if (!res.ok) {
+      handlePollFailure(jobId);
       return null;
     }
 
@@ -596,6 +751,9 @@ async function pollJobStatus(jobId) {
     if (generation !== pollGeneration) {
       return null;
     }
+
+    consecutivePollErrors = 0;
+    clearPollWarning();
 
     if (job.status === 'queued' || job.status === 'running') {
       showProgressScreen(job);
@@ -615,6 +773,9 @@ async function pollJobStatus(jobId) {
 
     return job;
   } catch {
+    if (generation === pollGeneration) {
+      handlePollFailure(jobId);
+    }
     return null;
   } finally {
     isPollingRequestInFlight = false;
@@ -742,6 +903,9 @@ const S2YExports = {
   exchangeAuthCode,
   resolveApiBaseUrl,
   isSafeHttpUrl,
+  validateMigrationInputs,
+  showFormError,
+  clearFormError,
   showLoadingScreen,
   showProgressScreen,
   showQuotaPausedScreen,
