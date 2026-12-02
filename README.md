@@ -1,6 +1,6 @@
 # playlist-migrator-frontend
 
-[![Vercel Deployment](https://img.shields.io/vercel/https/regilpf-s2y.vercel.app?style=for-the-badge&label=Frontend)](https://regi-lpf-s2y.vercel.app)
+[![Vercel Deployment](https://img.shields.io/vercel/https/regi-lpf-s2y.vercel.app?style=for-the-badge&label=Frontend)](https://regi-lpf-s2y.vercel.app)
 [![Render Deployment](https://img.shields.io/badge/Backend-Render-blue?style=for-the-badge)](https://render.com)
 [![License](https://img.shields.io/github/license/regilpf/playlist-migrator-frontend?style=for-the-badge)](LICENSE)
 
@@ -25,10 +25,17 @@
 
 ---
 
+### 🔐 Authentication
+
+- **Single-Use OAuth Handoff:** After Google OAuth completes in the popup, `youtube-auth-success.html` extracts the single-use handoff `#code`, scrubs the URL via `history.replaceState`, and delivers it to the opener via `postMessage` / `BroadcastChannel` (with a short-lived `s2y_oauth_handoff` `localStorage` fallback for COOP environments).
+- **`sessionStorage` Bearer Token:** The frontend exchanges the single-use handoff code at `POST /auth/exchange` (`credentials: 'include'`) and stores the resulting session token in `sessionStorage` (`s2y_auth_session_token`). Authenticated requests (`/check-auth`, `POST /migrate/spotify-to-youtube`, `GET /jobs/:jobId`) send both `credentials: 'include'` and an `Authorization: Bearer <token>` header, clearing the token automatically on `401`.
+
+---
+
 ### 🔄 Async Migration Flow & Resumability
 
 - **Async Job Submission:** `POST /migrate/spotify-to-youtube` returns `202` with `{ jobId, status, totalTracks }` (with backward-compatible fallback for legacy `200` `{ youtubePlaylistUrl }` responses). If the backend responds with `429` and an active `jobId`, the UI automatically attaches to and resumes tracking that job.
-- **Live Progress Polling:** The frontend polls `GET /jobs/:jobId` (with `credentials: 'include'`) every `2500ms` while the job is `queued` or `running`, rendering a live progress bar and migrated/failed track counters.
+- **Live Progress Polling:** The frontend polls `GET /jobs/:jobId` (with `credentials: 'include'` and the `sessionStorage` Bearer token when present) every `2500ms` while the job is `queued` or `running`, rendering a live progress bar and migrated/failed track counters.
 - **Quota-Paused Handling (`paused_quota`):** When daily YouTube Data API quota is exhausted, the UI displays a quota-paused screen showing progress so far, the formatted `resumeAfter` timestamp, a partial playlist link (when available), a **Check Status Now** button, and slows background polling to every `30000ms` without losing progress.
 - **Completion & Skipped Tracks Summary:** On completion, any skipped or failed tracks are shown in a collapsible `<details>` summary using safe DOM text rendering (`textContent`).
 - **`localStorage` Resumability:** Active job IDs are persisted under `s2y_active_job_id` so reloading the page automatically resumes polling. Storage is cleared on job completion, failure, `404` expiration, or clicking **Migrate Another Playlist** / **Start New Migration**.

@@ -45,7 +45,9 @@
 
   &__item {
     gap: 1vh;
-    width: 600vw;
+    width: 100%;
+    display: flex;
+    justify-content: center;
     transition: 0.4s cubic-bezier(0.64, 0.57, 0.67, 1.53);
 
     &:hover {
@@ -228,6 +230,30 @@ h1 {
   color: #ffffff;
 }
 
+.form-error {
+  width: 100%;
+  max-width: 35vw;
+  padding: 0.75rem 1rem;
+  background: rgba(0, 0, 0, 0.45);
+  border: 2px solid #ff4d4d;
+  border-radius: 0.5rem;
+  color: #ffd6d6;
+  font-size: 0.95rem;
+  text-align: center;
+}
+
+.poll-warning {
+  width: 100%;
+  max-width: 35vw;
+  padding: 0.65rem 1rem;
+  background: rgba(0, 0, 0, 0.35);
+  border: 2px solid orange;
+  border-radius: 0.5rem;
+  color: #ffe299;
+  font-size: 0.9rem;
+  text-align: center;
+}
+
 /* Media Queries for Responsiveness */
 @media (max-width: 1200px) {
   #app {
@@ -243,7 +269,9 @@ h1 {
   input,
   .progress-bar,
   .quota-notice,
-  .failed-tracks {
+  .failed-tracks,
+  .form-error,
+  .poll-warning {
     max-width: 50vw;
   }
 
@@ -266,7 +294,9 @@ h1 {
   input,
   .progress-bar,
   .quota-notice,
-  .failed-tracks {
+  .failed-tracks,
+  .form-error,
+  .poll-warning {
     max-width: 60vw;
   }
 }
@@ -283,7 +313,9 @@ h1 {
   input,
   .progress-bar,
   .quota-notice,
-  .failed-tracks {
+  .failed-tracks,
+  .form-error,
+  .poll-warning {
     max-width: 80vw;
   }
 

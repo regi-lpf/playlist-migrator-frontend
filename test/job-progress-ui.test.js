@@ -111,7 +111,7 @@ function setupEnvironment({
   const mockWindow = {
     location: {
       origin: 'https://regi-lpf-s2y.vercel.app',
-      hostname: 'regilpf-s2y.vercel.app',
+      hostname: 'regi-lpf-s2y.vercel.app',
       reload() {
         reloadCount += 1;
       },
@@ -560,6 +560,107 @@ test('startMigration and pollJobStatus send Bearer token from sessionStorage and
     await new Promise((resolve) => setImmediate(resolve));
     assert.equal(env.sessionStorage.getItem(env.exportsObj.AUTH_TOKEN_STORAGE_KEY), null);
     assert.equal(env.storage.getItem(env.exportsObj.ACTIVE_JOB_STORAGE_KEY), null);
+  } finally {
+    env.restore();
+  }
+});
+
+test('pollJobStatus backs off to 10000ms and shows .poll-warning after 3 consecutive errors, then recovers on 200', async () => {
+  const jobId = 'job-poll-resilience-1';
+  let pollStep = 0;
+
+  const env = setupEnvironment({
+    fetchImpl: async (url) => {
+      if (url.endsWith('/migrate/spotify-to-youtube')) {
+        return {
+          ok: true,
+          status: 202,
+          json: async () => ({ jobId, status: 'queued', totalTracks: 10 }),
+        };
+      }
+      if (url.endsWith(`/jobs/${jobId}`)) {
+        pollStep += 1;
+        if (pollStep === 1) {
+          return {
+            ok: true,
+            status: 200,
+            json: async () => ({
+              jobId,
+              status: 'running',
+              totalTracks: 10,
+              insertedCount: 2,
+              failedCount: 0,
+            }),
+          };
+        }
+        if (pollStep === 2) {
+          return { ok: false, status: 503, json: async () => ({ error: 'Service Unavailable' }) };
+        }
+        if (pollStep === 3) {
+          throw new Error('Network error');
+        }
+        if (pollStep === 4) {
+          return { ok: false, status: 502, json: async () => ({ error: 'Bad Gateway' }) };
+        }
+        if (pollStep === 5) {
+          return { ok: false, status: 503, json: async () => ({ error: 'Still down' }) };
+        }
+        if (pollStep === 6) {
+          return {
+            ok: true,
+            status: 200,
+            json: async () => ({
+              jobId,
+              status: 'running',
+              totalTracks: 10,
+              insertedCount: 6,
+              failedCount: 0,
+            }),
+          };
+        }
+        return { ok: false, status: 503, json: async () => ({ error: 'Transient' }) };
+      }
+      throw new Error(`Unexpected fetch: ${url}`);
+    },
+  });
+
+  try {
+    await env.exportsObj.startMigration();
+    assert.equal(env.getTimers()[0].ms, 2500);
+    assert.equal(env.storage.getItem(env.exportsObj.ACTIVE_JOB_STORAGE_KEY), jobId);
+
+    // Failure 1 (503) & Failure 2 (network error) -> below threshold
+    await env.runIntervals();
+    await env.runIntervals();
+    assert.equal(findElements(env.appEl, (el) => el.className === 'poll-warning').length, 0);
+    assert.equal(env.getTimers()[0].ms, 2500);
+    assert.equal(env.storage.getItem(env.exportsObj.ACTIVE_JOB_STORAGE_KEY), jobId);
+
+    // Failure 3 (502) -> shows warning & backs off to 10000ms without clearing active job
+    await env.runIntervals();
+    let warnings = findElements(env.appEl, (el) => el.className === 'poll-warning');
+    assert.equal(warnings.length, 1);
+    assert.equal(warnings[0].textContent, 'Connection issue while checking status — retrying...');
+    assert.equal(env.getTimers()[0].ms, 10000);
+    assert.equal(env.storage.getItem(env.exportsObj.ACTIVE_JOB_STORAGE_KEY), jobId);
+
+    // Failure 4 -> updates existing warning without duplicating
+    await env.runIntervals();
+    warnings = findElements(env.appEl, (el) => el.className === 'poll-warning');
+    assert.equal(warnings.length, 1);
+    assert.equal(env.getTimers()[0].ms, 10000);
+
+    // Recovery on 200 -> clears warning, resets error counter, restores 2500ms interval
+    await env.runIntervals();
+    assert.equal(findElements(env.appEl, (el) => el.className === 'poll-warning').length, 0);
+    assert.equal(env.getTimers()[0].ms, 2500);
+    const counterEl = findElements(env.appEl, (el) => el.className === 'progress-counter')[0];
+    assert.equal(counterEl.textContent, '6 / 10 tracks migrated');
+
+    // Single subsequent 503 should not immediately trigger warning again
+    await env.runIntervals();
+    assert.equal(findElements(env.appEl, (el) => el.className === 'poll-warning').length, 0);
+    assert.equal(env.getTimers()[0].ms, 2500);
   } finally {
     env.restore();
   }
