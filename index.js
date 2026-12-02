@@ -14,22 +14,77 @@ skewItemContainer.addEventListener("mousemove", function(e) {
 });
 
 async function loginWithYouTube() {
+  const apiBaseUrl = 'https://playlist-migrator-backend.onrender.com';
+
+  let isAuthenticated = false;
+  try {
+    const authRes = await fetch(`${apiBaseUrl}/check-auth`, {
+      credentials: 'include',
+    });
+    isAuthenticated = authRes.ok;
+  } catch {
+    isAuthenticated = false;
+  }
+
+  if (isAuthenticated) {
+    try {
+      await startMigration();
+    } catch (err) {
+      showErrorScreen(err.message);
+    }
+    return;
+  }
+
   const authWindow = window.open(
-    'https://playlist-migrator-backend.onrender.com/auth/youtube', 
-    'YouTube Login', 
+    `${apiBaseUrl}/auth/youtube`,
+    'YouTube Login',
     'width=500,height=600'
   );
 
-  const interval = setInterval(async () => {
-    if (authWindow.closed) {
+  if (!authWindow) {
+    showErrorScreen('Popup was blocked. Please allow popups for this site and try again.');
+    return;
+  }
+
+  let completed = false;
+  let interval = null;
+
+  const cleanup = () => {
+    window.removeEventListener('message', handleMessage);
+    if (interval !== null) {
       clearInterval(interval);
-      try {
-        await startMigration();
-      } catch (err) {
-        showErrorScreen(err.message);
-      }
+      interval = null;
     }
-  }, 500);
+  };
+
+  const completeAuth = async () => {
+    if (completed) {
+      return;
+    }
+    completed = true;
+    cleanup();
+    try {
+      await startMigration();
+    } catch (err) {
+      showErrorScreen(err.message);
+    }
+  };
+
+  const handleMessage = (event) => {
+    if (event.origin === window.location.origin && event.data?.type === 'youtube-auth-success') {
+      completeAuth();
+    }
+  };
+
+  window.addEventListener('message', handleMessage);
+
+  if (!completed) {
+    interval = setInterval(() => {
+      if (authWindow.closed) {
+        completeAuth();
+      }
+    }, 500);
+  }
 }
 
 async function startMigration() {
