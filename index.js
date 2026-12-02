@@ -187,10 +187,10 @@ if (typeof document !== 'undefined' && typeof window !== 'undefined') {
   const skewItemContainer = document.querySelector(".skew");
   const skewItemElement = document.querySelector(".skew__item");
   if (skewItemContainer && skewItemElement) {
-    const skewItem = skewItemElement.getBoundingClientRect();
-    const imageCenterX = skewItem.left + skewItem.width / 2;
-    const imageCenterY = skewItem.top + skewItem.height / 2;
     skewItemContainer.addEventListener("mousemove", function(e) {
+      const skewItem = skewItemElement.getBoundingClientRect();
+      const imageCenterX = skewItem.left + skewItem.width / 2;
+      const imageCenterY = skewItem.top + skewItem.height / 2;
       const clientX = e.clientX;
       const clientY = e.clientY;
       const xCalc = (clientX - imageCenterX) * 0.00000075;
@@ -879,13 +879,18 @@ function resumeActiveJobIfPresent() {
   return null;
 }
 
+function initApp() {
+  if (typeof document !== 'undefined' && typeof document.getElementById === 'function') {
+    document.getElementById('migrateBtn')?.addEventListener('click', loginWithYouTube);
+  }
+  resumeActiveJobIfPresent();
+}
+
 if (typeof document !== 'undefined') {
   if (typeof document.addEventListener === 'function' && document.readyState === 'loading') {
-    document.addEventListener('DOMContentLoaded', () => {
-      resumeActiveJobIfPresent();
-    });
+    document.addEventListener('DOMContentLoaded', initApp);
   } else {
-    resumeActiveJobIfPresent();
+    initApp();
   }
 }
 

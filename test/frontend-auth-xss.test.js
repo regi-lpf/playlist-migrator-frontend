@@ -82,7 +82,7 @@ function createMemoryStorage(initial = {}) {
 
 function setupEnvironment({
   origin = 'https://regi-lpf-s2y.vercel.app',
-  hostname = 'regilpf-s2y.vercel.app',
+  hostname = 'regi-lpf-s2y.vercel.app',
   spotifyUrl = 'https://open.spotify.com/playlist/123',
   youtubeUrl = '',
   fetchImpl,
@@ -232,14 +232,14 @@ test('resolveApiBaseUrl handles overrides, same-origin empty string, localhost, 
     const { resolveApiBaseUrl } = env.exportsObj;
 
     assert.equal(
-      resolveApiBaseUrl({ hostname: 'regilpf-s2y.vercel.app' }, 'https://api.example.com/'),
+      resolveApiBaseUrl({ hostname: 'regi-lpf-s2y.vercel.app' }, 'https://api.example.com/'),
       'https://api.example.com'
     );
-    assert.equal(resolveApiBaseUrl({ hostname: 'regilpf-s2y.vercel.app' }, ''), '');
+    assert.equal(resolveApiBaseUrl({ hostname: 'regi-lpf-s2y.vercel.app' }, ''), '');
     assert.equal(resolveApiBaseUrl({ hostname: 'localhost' }, undefined), 'http://localhost:3000');
     assert.equal(resolveApiBaseUrl({ hostname: '127.0.0.1' }, undefined), 'http://localhost:3000');
     assert.equal(
-      resolveApiBaseUrl({ hostname: 'regilpf-s2y.vercel.app' }, undefined),
+      resolveApiBaseUrl({ hostname: 'regi-lpf-s2y.vercel.app' }, undefined),
       'https://playlist-migrator-backend.onrender.com'
     );
   } finally {
@@ -906,5 +906,115 @@ test('loginWithYouTube re-entrancy guard ignores double-clicks while /check-auth
     assert.equal(env.migrateBtn.disabled, false);
   } finally {
     env.restore();
+  }
+});
+
+test('index.html places script outside #app with no inline onclick and startup binds migrateBtn click', () => {
+  const html = fs.readFileSync(path.resolve(__dirname, '..', 'index.html'), 'utf8');
+
+  assert.equal(/onclick\s*=/i.test(html), false);
+  assert.match(html, /<button[^>]*\bid="migrateBtn"[^>]*>/i);
+  assert.match(html, /<button[^>]*\btype="button"[^>]*>/i);
+
+  const scriptTag = '<script src="./index.js"></script>';
+  const scriptIdx = html.indexOf(scriptTag);
+  const lastDivCloseIdx = html.lastIndexOf('</div>');
+  const bodyCloseIdx = html.indexOf('</body>');
+
+  assert.notEqual(scriptIdx, -1);
+  assert.notEqual(lastDivCloseIdx, -1);
+  assert.notEqual(bodyCloseIdx, -1);
+  assert.ok(scriptIdx > lastDivCloseIdx, 'script tag must appear outside #app and wrapper divs');
+  assert.ok(scriptIdx < bodyCloseIdx, 'script tag must appear before </body>');
+
+  const env = setupEnvironment({ spotifyUrl: '' });
+  try {
+    env.appEl.replaceChildren(env.spotifyInput, env.youtubeInput, env.migrateBtn);
+    env.migrateBtn.click();
+
+    const formErrors = findElements(env.appEl, (el) => el.className === 'form-error');
+    assert.equal(formErrors.length, 1);
+    assert.equal(formErrors[0].textContent, 'Spotify Playlist URL needed for this operation');
+  } finally {
+    env.restore();
+  }
+});
+
+test('mousemove listener computes skewItemElement.getBoundingClientRect() dynamically on each event', () => {
+  const cssVars = new Map();
+  let mousemoveHandler = null;
+  let rectCallCount = 0;
+  let currentRect = { left: 0, top: 0, width: 100, height: 100 };
+
+  const skewContainer = {
+    style: {
+      setProperty(name, value) {
+        cssVars.set(name, value);
+      },
+    },
+    addEventListener(type, handler) {
+      if (type === 'mousemove') {
+        mousemoveHandler = handler;
+      }
+    },
+  };
+
+  const skewItemElement = {
+    getBoundingClientRect() {
+      rectCallCount += 1;
+      return currentRect;
+    },
+  };
+
+  const originals = {
+    window: globalThis.window,
+    document: globalThis.document,
+    location: globalThis.location,
+    S2Y: globalThis.S2Y,
+  };
+
+  globalThis.window = {
+    location: { origin: 'https://regi-lpf-s2y.vercel.app', hostname: 'regi-lpf-s2y.vercel.app' },
+    addEventListener() {},
+    removeEventListener() {},
+  };
+  globalThis.location = globalThis.window.location;
+  globalThis.document = {
+    getElementById() {
+      return null;
+    },
+    querySelector(selector) {
+      if (selector === '.skew') return skewContainer;
+      if (selector === '.skew__item') return skewItemElement;
+      return null;
+    },
+  };
+
+  const indexPath = path.resolve(__dirname, '..', 'index.js');
+  delete require.cache[indexPath];
+  const exportsObj = require(indexPath);
+
+  try {
+    assert.equal(rectCallCount, 0);
+    assert.equal(typeof mousemoveHandler, 'function');
+
+    mousemoveHandler({ clientX: 150, clientY: 150 });
+    assert.equal(rectCallCount, 1);
+    assert.equal(cssVars.get('--x-translate'), String((150 - 50) * 0.00000075));
+    assert.equal(cssVars.get('--y-translate'), String((150 - 50) * 0.0000015));
+
+    // Simulate layout/viewport resize changing element bounds
+    currentRect = { left: 100, top: 100, width: 200, height: 200 };
+    mousemoveHandler({ clientX: 300, clientY: 300 });
+    assert.equal(rectCallCount, 2);
+    assert.equal(cssVars.get('--x-translate'), String((300 - 200) * 0.00000075));
+    assert.equal(cssVars.get('--y-translate'), String((300 - 200) * 0.0000015));
+  } finally {
+    exportsObj.stopJobPolling();
+    globalThis.window = originals.window;
+    globalThis.document = originals.document;
+    globalThis.location = originals.location;
+    globalThis.S2Y = originals.S2Y;
+    delete require.cache[indexPath];
   }
 });

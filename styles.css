@@ -45,7 +45,9 @@
 
   &__item {
     gap: 1vh;
-    width: 600vw;
+    width: 100%;
+    display: flex;
+    justify-content: center;
     transition: 0.4s cubic-bezier(0.64, 0.57, 0.67, 1.53);
 
     &:hover {
