@@ -7,8 +7,39 @@
 <body>
     <p>Authentication complete. You may close this window.</p>
     <script>
+        const hashParams = new URLSearchParams((window.location.hash || '').replace(/^#/, ''));
+        const searchParams = new URLSearchParams(window.location.search || '');
+        const code = hashParams.get('code') || searchParams.get('code') || '';
+
+        if (window.history && typeof window.history.replaceState === 'function') {
+            window.history.replaceState(null, '', window.location.pathname);
+        }
+
+        if (code) {
+            try {
+                if (typeof localStorage !== 'undefined' && localStorage) {
+                    localStorage.setItem('s2y_oauth_handoff', JSON.stringify({ code, ts: Date.now() }));
+                }
+            } catch {
+                // Ignore storage errors
+            }
+
+            if (typeof BroadcastChannel === 'function') {
+                try {
+                    const channel = new BroadcastChannel('s2y_auth');
+                    channel.postMessage({ type: 'youtube-auth-success', code });
+                    channel.close();
+                } catch {
+                    // Ignore BroadcastChannel errors
+                }
+            }
+        }
+
         if (window.opener && !window.opener.closed) {
-            window.opener.postMessage({ type: 'youtube-auth-success' }, window.location.origin);
+            window.opener.postMessage(
+                { type: 'youtube-auth-success', ...(code ? { code } : {}) },
+                window.location.origin
+            );
         }
 
         window.close();
