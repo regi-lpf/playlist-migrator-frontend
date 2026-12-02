@@ -141,6 +141,8 @@ h1 {
 }
 
 .loading,
+.progress,
+.quota-paused,
 .success,
 .error {
   display: flex;
@@ -149,7 +151,81 @@ h1 {
   align-content: center;
   text-align: center;
   width: 100%;
-  gap: 1vh;
+  gap: 1.5vh;
+}
+
+.progress-bar {
+  width: 100%;
+  max-width: 35vw;
+  height: 1.5rem;
+  background: rgba(0, 0, 0, 0.35);
+  border: 2px solid rgb(217, 255, 0);
+  border-radius: 0.75rem;
+  overflow: hidden;
+  display: flex;
+  justify-content: flex-start;
+  align-items: stretch;
+}
+
+.progress-bar__fill {
+  width: 0%;
+  height: 100%;
+  align-self: flex-start;
+  background: linear-gradient(90deg, #3de600, #c8ff00);
+  transition: width 0.3s ease;
+}
+
+.quota-notice {
+  background: rgba(0, 0, 0, 0.28);
+  border: 2px solid orange;
+  border-radius: 1rem;
+  padding: 1.25rem;
+  width: 100%;
+  max-width: 38vw;
+  display: flex;
+  flex-direction: column;
+  gap: 0.75rem;
+  text-align: center;
+}
+
+.failed-tracks {
+  width: 100%;
+  max-width: 38vw;
+  background: rgba(0, 0, 0, 0.28);
+  border: 1px solid rgba(217, 255, 0, 0.6);
+  border-radius: 0.75rem;
+  padding: 0.75rem 1rem;
+  text-align: left;
+  font-size: 0.85rem;
+}
+
+.failed-tracks summary {
+  cursor: pointer;
+  font-weight: 700;
+  color: #c8ff00;
+}
+
+.failed-tracks ul {
+  margin-top: 0.6rem;
+  padding-left: 1.25rem;
+  max-height: 22vh;
+  overflow-y: auto;
+}
+
+.failed-tracks li {
+  margin-bottom: 0.35rem;
+  word-break: break-word;
+}
+
+.secondary-btn {
+  background: transparent;
+  border: 2px solid rgb(217, 255, 0);
+  color: rgb(217, 255, 0);
+}
+
+.secondary-btn:hover {
+  background: rgba(217, 255, 0, 0.15);
+  color: #ffffff;
 }
 
 /* Media Queries for Responsiveness */
@@ -164,8 +240,14 @@ h1 {
     border-radius: 2vw;
   }
 
-  input {
+  input,
+  .progress-bar,
+  .quota-notice,
+  .failed-tracks {
     max-width: 50vw;
+  }
+
+  input {
     font-size: 3vw;
     border-radius: 2vw;
     padding: 2vw;
@@ -181,7 +263,10 @@ h1 {
     max-width: 30vw;
   }
 
-  input {
+  input,
+  .progress-bar,
+  .quota-notice,
+  .failed-tracks {
     max-width: 60vw;
   }
 }
@@ -195,7 +280,10 @@ h1 {
     max-width: 40vw;
   }
 
-  input {
+  input,
+  .progress-bar,
+  .quota-notice,
+  .failed-tracks {
     max-width: 80vw;
   }
 
