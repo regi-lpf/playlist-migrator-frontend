@@ -915,6 +915,7 @@ test('index.html places script outside #app with no inline onclick and startup b
   assert.equal(/onclick\s*=/i.test(html), false);
   assert.match(html, /<button[^>]*\bid="migrateBtn"[^>]*>/i);
   assert.match(html, /<button[^>]*\btype="button"[^>]*>/i);
+  assert.match(html, /<p\s+class="form-hint">\s*Public playlists\s*·\s*up to 100 tracks\s*<\/p>/i);
 
   const scriptTag = '<script src="./index.js"></script>';
   const scriptIdx = html.indexOf(scriptTag);
@@ -924,6 +925,7 @@ test('index.html places script outside #app with no inline onclick and startup b
   assert.notEqual(scriptIdx, -1);
   assert.notEqual(lastDivCloseIdx, -1);
   assert.notEqual(bodyCloseIdx, -1);
+  assert.ok(html.indexOf('class="form-hint"') < lastDivCloseIdx, '.form-hint must appear inside #app before closing divs');
   assert.ok(scriptIdx > lastDivCloseIdx, 'script tag must appear outside #app and wrapper divs');
   assert.ok(scriptIdx < bodyCloseIdx, 'script tag must appear before </body>');
 
