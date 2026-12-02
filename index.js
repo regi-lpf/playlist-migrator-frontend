@@ -1,20 +1,36 @@
-let tracks = [];
+function resolveApiBaseUrl(
+  loc = typeof window !== 'undefined' ? window.location : undefined,
+  override = typeof window !== 'undefined' ? window.S2Y_API_BASE_URL : undefined
+) {
+  if (typeof override === 'string') {
+    return override.replace(/\/$/, '');
+  }
+  if (loc?.hostname === 'localhost' || loc?.hostname === '127.0.0.1') {
+    return 'http://localhost:3000';
+  }
+  return 'https://playlist-migrator-backend.onrender.com';
+}
 
-const skewItemContainer = document.querySelector(".skew");
-const skewItem = document.querySelector(".skew__item").getBoundingClientRect();
-const imageCenterX = skewItem.left + skewItem.width / 2;
-const imageCenterY = skewItem.top + skewItem.height / 2;
-skewItemContainer.addEventListener("mousemove", function(e) {
-  const clientX = e.clientX;
-  const clientY = e.clientY;
-  const xCalc = (clientX - imageCenterX) * 0.00000075;
-  const yCalc = (clientY - imageCenterY) * 0.0000015;
-  skewItemContainer.style.setProperty("--x-translate", `${xCalc}`);
-  skewItemContainer.style.setProperty("--y-translate", `${yCalc}`);
-});
+if (typeof document !== 'undefined' && typeof window !== 'undefined') {
+  const skewItemContainer = document.querySelector(".skew");
+  const skewItemElement = document.querySelector(".skew__item");
+  if (skewItemContainer && skewItemElement) {
+    const skewItem = skewItemElement.getBoundingClientRect();
+    const imageCenterX = skewItem.left + skewItem.width / 2;
+    const imageCenterY = skewItem.top + skewItem.height / 2;
+    skewItemContainer.addEventListener("mousemove", function(e) {
+      const clientX = e.clientX;
+      const clientY = e.clientY;
+      const xCalc = (clientX - imageCenterX) * 0.00000075;
+      const yCalc = (clientY - imageCenterY) * 0.0000015;
+      skewItemContainer.style.setProperty("--x-translate", `${xCalc}`);
+      skewItemContainer.style.setProperty("--y-translate", `${yCalc}`);
+    });
+  }
+}
 
 async function loginWithYouTube() {
-  const apiBaseUrl = 'https://playlist-migrator-backend.onrender.com';
+  const apiBaseUrl = resolveApiBaseUrl();
 
   let isAuthenticated = false;
   try {
@@ -98,7 +114,7 @@ async function startMigration() {
   showLoadingScreen('Migrating, please wait...');
 
   try {
-    const res = await fetch('https://playlist-migrator-backend.onrender.com/migrate/spotify-to-youtube', {
+    const res = await fetch(`${resolveApiBaseUrl()}/migrate/spotify-to-youtube`, {
       method: 'POST',
       credentials: 'include',
       headers: { 'Content-Type': 'application/json' },
@@ -199,4 +215,20 @@ function showErrorScreen(error) {
   container.appendChild(message);
   container.appendChild(createResetButton());
   app.replaceChildren(container);
+}
+
+const S2YExports = {
+  resolveApiBaseUrl,
+  isSafeHttpUrl,
+  showLoadingScreen,
+  showSuccessScreen,
+  showErrorScreen,
+  loginWithYouTube,
+  startMigration,
+};
+
+globalThis.S2Y = S2YExports;
+
+if (typeof module !== 'undefined' && module.exports) {
+  module.exports = S2YExports;
 }
