@@ -254,6 +254,15 @@ h1 {
   text-align: center;
 }
 
+.form-hint {
+  width: 100%;
+  max-width: 35vw;
+  margin-top: -1.5vh;
+  color: rgba(255, 255, 255, 0.88);
+  font-size: 0.85rem;
+  text-align: center;
+}
+
 /* Media Queries for Responsiveness */
 @media (max-width: 1200px) {
   #app {
@@ -271,7 +280,8 @@ h1 {
   .quota-notice,
   .failed-tracks,
   .form-error,
-  .poll-warning {
+  .poll-warning,
+  .form-hint {
     max-width: 50vw;
   }
 
@@ -296,7 +306,8 @@ h1 {
   .quota-notice,
   .failed-tracks,
   .form-error,
-  .poll-warning {
+  .poll-warning,
+  .form-hint {
     max-width: 60vw;
   }
 }
@@ -315,7 +326,8 @@ h1 {
   .quota-notice,
   .failed-tracks,
   .form-error,
-  .poll-warning {
+  .poll-warning,
+  .form-hint {
     max-width: 80vw;
   }
 

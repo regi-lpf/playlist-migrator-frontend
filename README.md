@@ -15,7 +15,14 @@
 - 🎨 **Frontend:** HTML, CSS, JavaScript  
 - ⚙️ **Backend:** Node.js  
 - 🔐 **APIs:** Google OAuth 2.0, YouTube Data API v3  
-- 🧰 **Tooling:** `googleapis`, a custom-built NPM package inspired by *aiotube*
+- 🧰 **Tooling:** `googleapis`, `@regi_lpf/s2y-spotify`, `@regi_lpf/s2y-query` (custom-built NPM packages inspired by *aiotube*)
+
+---
+
+### 📋 Scope & Known Limitations
+
+- **Supported Playlists:** S2Y migrates **public Spotify playlists up to 100 tracks**. Private, collaborative-restricted, or tracks beyond the 100-track window are not supported.
+- **Why Spotify Embed SSR (`@regi_lpf/s2y-spotify`):** After Spotify restricted Developer Mode Web API usage to paid Premium app owners, S2Y adopted zero-credential Spotify Embed SSR (`@regi_lpf/s2y-spotify`) for deterministic, low-maintenance reliability rather than brittle reverse-engineered pagination tokens.
 
 ---
 
