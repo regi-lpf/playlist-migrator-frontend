@@ -187,7 +187,7 @@ if (typeof document !== 'undefined' && typeof window !== 'undefined') {
   const skewItemContainer = document.querySelector(".skew");
   const skewItemElement = document.querySelector(".skew__item");
   if (skewItemContainer && skewItemElement) {
-    skewItemContainer.addEventListener("mousemove", function(e) {
+    skewItemContainer.addEventListener("mousemove", function (e) {
       const skewItem = skewItemElement.getBoundingClientRect();
       const imageCenterX = skewItem.left + skewItem.width / 2;
       const imageCenterY = skewItem.top + skewItem.height / 2;
@@ -879,8 +879,21 @@ function resumeActiveJobIfPresent() {
   return null;
 }
 
+function updateMainToMigration() {
+  let migrationModal = '<div style="width: min-content; text-align: center;">' +
+    '<h1 class="typewriter">regi_lpf\'s S2Y</h1></div>' +
+    '<input type="text" id="spotifyUrl" placeholder="Spotify playlist URL" />' +
+    '<p class="form-hint">Public playlists · up to 100 tracks</p>' +
+    '<input type="text" id="youtubeUrl" placeholder="YouTube playlist URL (optional)" />' +
+    '<button id="migrateBtn" type="button" style="margin-top: 4dvh; margin-bottom: 1dvh;">Migrate Playlist</button>';
+  document
+    .getElementById('app')
+    .innerHTML = migrationModal;
+}
+
 function initApp() {
   if (typeof document !== 'undefined' && typeof document.getElementById === 'function') {
+    document.getElementById('homeBtn')?.addEventListener('click', updateMainToMigration);
     document.getElementById('migrateBtn')?.addEventListener('click', loginWithYouTube);
   }
   resumeActiveJobIfPresent();

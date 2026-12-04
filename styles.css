@@ -93,7 +93,7 @@ input {
   color: #333;
 }
 
-h1 {
+.typewriter {
   overflow: hidden;
   border-right: 0.3vw solid orange;
   white-space: nowrap;
@@ -108,16 +108,19 @@ h1 {
   from {
     width: 0%;
   }
+
   to {
     width: 100%;
   }
 }
 
 @keyframes blink-caret {
+
   from,
   to {
     border-color: transparent;
   }
+
   50% {
     border-color: orange;
   }
